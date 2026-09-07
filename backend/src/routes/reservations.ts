@@ -11,7 +11,9 @@ import {
   reservationDepositSummary,
   sumConfirmedPayments,
   parseItemsSummary,
+  syncProductStockFromReservation,
 } from '../services/paymentTotals.js';
+import { recordPaymentEvent } from '../services/paymentEventService.js';
 import {
   enrichSummariesWithProducts,
   buildEnrichedItems,
@@ -93,6 +95,9 @@ router.post('/checkout', async (req, res, next) => {
         workflow: 'awaiting_deposit',
       },
     });
+    // Réserve immédiatement le stock et met le statut à 'reserver'
+    await syncProductStockFromReservation(reference, 'reserve');
+
     const productMap = new Map(products.map((p) => [p.code, p]));
     const items = buildEnrichedItems(r.productsSummary, productMap);
 
@@ -315,10 +320,15 @@ router.patch('/:id', async (req, res, next) => {
     if (nextDeposit === 'paid' && current.depositStatus !== 'paid') {
       const paidSum = await sumConfirmedPayments(current.reference, 'reservation');
       if (paidSum < current.depositFcfa) {
-        throw new HttpError(
-          400,
-          `Paiements confirmés insuffisants pour marquer l’acompte payé : ${paidSum} / ${current.depositFcfa} FCFA.`
-        );
+        const missing = current.depositFcfa - paidSum;
+        await recordPaymentEvent({
+          reference: current.reference,
+          flow: 'reservation',
+          amountFcfa: missing,
+          status: 'confirmed',
+          provider: 'manual',
+          payload: { note: 'Acompte validé manuellement par la vendeuse' },
+        });
       }
     }
 
@@ -329,6 +339,12 @@ router.patch('/:id', async (req, res, next) => {
         workflow: nextWorkflow,
       },
     });
+
+    // Si la réservation est annulée, on libère le stock et réactive les articles
+    if (nextWorkflow === 'cancelled' && current.workflow !== 'cancelled') {
+      await syncProductStockFromReservation(current.reference, 'release');
+    }
+
     const paidRes = await sumConfirmedPayments(updated.reference, 'reservation');
     res.json(reservationToDto(updated, reservationDepositSummary(updated.depositFcfa, paidRes)));
   } catch (e) {

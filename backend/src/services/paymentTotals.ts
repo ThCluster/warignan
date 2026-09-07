@@ -44,7 +44,55 @@ export async function syncProductStockFromOrder(orderReference: string): Promise
 
       logger.info(
         { code: product.code, oldStock: product.stock, newStock, status: newStatus },
-        '[stock] mis à jour après paiement'
+        '[stock] mis à jour après paiement commande'
+      );
+    }
+  });
+}
+
+/**
+ * Met à jour le stock et le statut des produits lors d'une réservation :
+ * - 'reserve' : décrémente le stock et passe le statut à 'reserver' (ou 'sold' si stock = 0)
+ * - 'release' : réincrémente le stock et repasse le statut à 'disponible' (si réservation annulée)
+ */
+export async function syncProductStockFromReservation(
+  reservationReference: string,
+  action: 'reserve' | 'release'
+): Promise<void> {
+  const ref = reservationReference.trim().toUpperCase();
+  const r = await prisma.reservation.findUnique({ where: { reference: ref } });
+  if (!r) return;
+
+  const lines = parseItemsSummary(r.productsSummary);
+  if (lines.length === 0) return;
+
+  const codes = lines.map((l) => l.code);
+  const products = await prisma.product.findMany({ where: { code: { in: codes } } });
+
+  await prisma.$transaction(async (tx) => {
+    for (const line of lines) {
+      const product = products.find((p) => p.code === line.code);
+      if (!product) continue;
+
+      let newStock = product.stock;
+      let newStatus = product.status;
+
+      if (action === 'reserve') {
+        newStock = Math.max(0, product.stock - line.qty);
+        newStatus = newStock <= 0 ? 'reserver' : product.status;
+      } else if (action === 'release') {
+        newStock = product.stock + line.qty;
+        newStatus = newStock > 0 ? 'disponible' : product.status;
+      }
+
+      await tx.product.update({
+        where: { id: product.id },
+        data: { stock: newStock, status: newStatus },
+      });
+
+      logger.info(
+        { code: product.code, oldStock: product.stock, newStock, status: newStatus, action },
+        '[stock] mis à jour suite réservation'
       );
     }
   });

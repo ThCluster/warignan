@@ -53,11 +53,11 @@ const PaymentProviderButtons = ({
     try {
       const successUrl =
         typeof window !== 'undefined'
-          ? `${window.location.origin}/paiement/retour?status=success&ref=${encodeURIComponent(reference)}`
+          ? `${window.location.origin}/paiement/retour?status=success&ref=${encodeURIComponent(reference)}&flow=${encodeURIComponent(flow)}`
           : undefined;
       const errorUrl =
         typeof window !== 'undefined'
-          ? `${window.location.origin}/paiement/retour?status=error&ref=${encodeURIComponent(reference)}`
+          ? `${window.location.origin}/paiement/retour?status=error&ref=${encodeURIComponent(reference)}&flow=${encodeURIComponent(flow)}`
           : undefined;
       const { data } = await api.post<{ checkoutUrl: string }>('/payments/geniuspay/checkout', {
         reference,

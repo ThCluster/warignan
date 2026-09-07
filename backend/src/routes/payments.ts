@@ -151,9 +151,16 @@ router.post('/geniuspay/verify-single', async (req, res, next) => {
       return res.json({ status: 'no_intent', confirmed: false });
     }
 
+    const targetFlow: 'order' | 'reservation' =
+      intent?.flow === 'reservation' || intent?.flow === 'order'
+        ? (intent.flow as 'order' | 'reservation')
+        : ref.startsWith('WRG-RES')
+          ? 'reservation'
+          : body.flow;
+
     // Vérifier si déjà confirmé dans les PaymentEvents
-    const alreadyConfirmed = await sumConfirmedPayments(ref, body.flow);
-    if (body.flow === 'order') {
+    const alreadyConfirmed = await sumConfirmedPayments(ref, targetFlow);
+    if (targetFlow === 'order') {
       const order = await prisma.order.findUnique({ where: { reference: ref } });
       if (order && alreadyConfirmed >= order.totalFcfa) {
         return res.json({ status: 'already_confirmed', confirmed: true, paidFcfa: alreadyConfirmed });
@@ -182,7 +189,7 @@ router.post('/geniuspay/verify-single', async (req, res, next) => {
 
       await recordPaymentEvent({
         reference: ref,
-        flow: body.flow,
+        flow: targetFlow,
         amountFcfa,
         status: 'confirmed',
         provider,
@@ -195,9 +202,9 @@ router.post('/geniuspay/verify-single', async (req, res, next) => {
         data: { status: 'confirmed', externalId },
       });
 
-      logger.info({ ref, externalRef: intent.externalRef, amountFcfa, provider }, '[verify-single] paiement confirmé');
+      logger.info({ ref, externalRef: intent.externalRef, amountFcfa, provider, flow: targetFlow }, '[verify-single] paiement confirmé');
 
-      const totalPaid = await sumConfirmedPayments(ref, body.flow);
+      const totalPaid = await sumConfirmedPayments(ref, targetFlow);
       return res.json({ status: 'confirmed', confirmed: true, paidFcfa: totalPaid });
     }
 

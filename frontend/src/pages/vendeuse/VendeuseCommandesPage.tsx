@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Copy, Download, Filter, X } from 'lucide-react';
+import { Copy, Download, Filter, RefreshCw, X } from 'lucide-react';
 import PageHeader from '../../components/vendeuse/PageHeader';
 import type { OrderStep } from '../../types/domain';
 import { useCouriers } from '../../hooks/useCouriers';
@@ -43,6 +43,35 @@ const VendeuseCommandesPage = () => {
   const [editPhone, setEditPhone] = useState<string>('@@closed');
   const [savingPhone, setSavingPhone] = useState(false);
   const [courierByOrder, setCourierByOrder] = useState<Record<string, string>>({});
+  const [reconciling, setReconciling] = useState(false);
+
+  const handleReconcile = async () => {
+    setReconciling(true);
+    try {
+      const { data } = await api.post<{
+        from: string;
+        to: string;
+        scanned: number;
+        createdOrExisting: number;
+        updatedIntents: number;
+        skipped: number;
+      }>('/payments/geniuspay/reconcile', { days: 3 });
+      await qc.invalidateQueries({ queryKey: ['orders'] });
+      await refetch();
+      window.alert(
+        `Réconciliation GeniusPay terminée :\n` +
+        `• Période : ${data.from} → ${data.to}\n` +
+        `• Paiements scannés : ${data.scanned}\n` +
+        `• Événements créés/existants : ${data.createdOrExisting}\n` +
+        `• PaymentIntents mis à jour : ${data.updatedIntents}\n` +
+        `• Ignorés (sans référence) : ${data.skipped}`
+      );
+    } catch (e) {
+      window.alert(apiErrorMessage(e, 'Réconciliation impossible.'));
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   const debouncedQ = useDebounce(q, 300);
 
@@ -183,7 +212,29 @@ const VendeuseCommandesPage = () => {
     <div className="max-w-6xl">
       <PageHeader
         title="Commandes"
-        description="Les paiements Wave / Orange Money / manuels sont cumulés par référence. Emballage et expédition ne sont possibles qu’une fois le total commande entièrement encaissé (anti-paiement partiel malveillant)."
+        description="Les paiements Wave / Orange Money / manuels sont cumulés par référence. Emballage et expédition ne sont possibles qu’une fois le total commande entièrement encaissé."
+        actions={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={reconciling || isFetching}
+              onClick={() => void handleReconcile()}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-neutral-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Récupère les paiements GeniusPay récents et valide les commandes correspondantes."
+            >
+              <RefreshCw className={`h-4 w-4 ${reconciling ? 'animate-spin' : ''}`} strokeWidth={2} aria-hidden />
+              {reconciling ? 'Réconciliation…' : 'Réconcilier GeniusPay'}
+            </button>
+            <button
+              type="button"
+              disabled={isFetching}
+              onClick={() => void refetch()}
+              className="rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-neutral-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isFetching ? 'Actualisation…' : 'Actualiser'}
+            </button>
+          </div>
+        }
       />
 
       {urlQ && (

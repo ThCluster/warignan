@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Copy } from 'lucide-react';
+import { Copy, RefreshCw } from 'lucide-react';
 import PageHeader from '../../components/vendeuse/PageHeader';
 import type { DepositStatus, ReservationWorkflow } from '../../types/domain';
 import { useReservationsList, type StaffReservationRow } from '../../hooks/useReservations';
-import { api } from '../../services/api';
+import { api, apiErrorMessage } from '../../services/api';
 import { formatPrice } from '../../utils/formatPrice';
 import { OrderItemsList } from '../../components/orders/OrderItemsList';
 
@@ -41,6 +41,35 @@ const VendeuseReservationsPage = () => {
   const urlQ = searchParams.get('q')?.trim() || undefined;
   const { data: rows = [], isPending, error, refetch, isFetching } = useReservationsList({ q: urlQ });
   const [filter, setFilter] = useState<'all' | 'action' | 'deposit'>('all');
+  const [reconciling, setReconciling] = useState(false);
+
+  const handleReconcile = async () => {
+    setReconciling(true);
+    try {
+      const { data } = await api.post<{
+        from: string;
+        to: string;
+        scanned: number;
+        createdOrExisting: number;
+        updatedIntents: number;
+        skipped: number;
+      }>('/payments/geniuspay/reconcile', { days: 3 });
+      await qc.invalidateQueries({ queryKey: ['reservations'] });
+      await refetch();
+      window.alert(
+        `Réconciliation GeniusPay terminée :\n` +
+        `• Période : ${data.from} → ${data.to}\n` +
+        `• Paiements scannés : ${data.scanned}\n` +
+        `• Événements créés/existants : ${data.createdOrExisting}\n` +
+        `• PaymentIntents mis à jour : ${data.updatedIntents}\n` +
+        `• Ignorés (sans référence) : ${data.skipped}`
+      );
+    } catch (e) {
+      window.alert(apiErrorMessage(e, 'Réconciliation impossible.'));
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   const patch = useMutation({
     mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => {
@@ -98,14 +127,26 @@ const VendeuseReservationsPage = () => {
         title="Réservations"
         description="Données temps réel depuis l’API (acompte, workflow, validation)."
         actions={
-          <button
-            type="button"
-            disabled={isFetching}
-            onClick={() => void refetch()}
-            className="rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-neutral-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isFetching ? 'Actualisation…' : 'Actualiser'}
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={reconciling || isFetching}
+              onClick={() => void handleReconcile()}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-neutral-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Récupère les paiements GeniusPay récents et valide les acomptes correspondants."
+            >
+              <RefreshCw className={`h-4 w-4 ${reconciling ? 'animate-spin' : ''}`} strokeWidth={2} aria-hidden />
+              {reconciling ? 'Réconciliation…' : 'Réconcilier GeniusPay'}
+            </button>
+            <button
+              type="button"
+              disabled={isFetching}
+              onClick={() => void refetch()}
+              className="rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-neutral-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isFetching ? 'Actualisation…' : 'Actualiser'}
+            </button>
+          </div>
         }
       />
 
@@ -239,13 +280,25 @@ const VendeuseReservationsPage = () => {
                         {r.depositStatus === 'pending' && (
                           <button
                             type="button"
-                            disabled={patch.isPending || r.depositCoverage !== 'full'}
+                            disabled={patch.isPending}
                             title={
                               r.depositCoverage !== 'full'
-                                ? `Encaissements confirmés : ${r.paidFcfaConfirmed} / ${r.depositFcfa} FCFA`
-                                : undefined
+                                ? `Encaissements tracés : ${r.paidFcfaConfirmed} / ${r.depositFcfa} FCFA (clique pour valider manuellement l'acompte)`
+                                : 'Valider l’acompte'
                             }
-                            onClick={() => patch.mutate({ id: r.id, body: { depositStatus: 'paid' } })}
+                            onClick={() => {
+                              if (r.depositCoverage !== 'full') {
+                                if (
+                                  !window.confirm(
+                                    `Confirmer la réception manuelle de l'acompte de ${formatPrice(r.depositFcfa)} pour ${r.clientName} ?\n` +
+                                    `(Actuellement tracé : ${formatPrice(r.paidFcfaConfirmed)})`
+                                  )
+                                ) {
+                                  return;
+                                }
+                              }
+                              patch.mutate({ id: r.id, body: { depositStatus: 'paid' } });
+                            }}
                             className="rounded-lg border border-tiktok-cyan/40 bg-tiktok-cyan/10 px-2.5 py-1.5 text-[11px] font-bold text-tiktok-cyan hover:bg-tiktok-cyan/20 disabled:opacity-50"
                           >
                             Acompte reçu

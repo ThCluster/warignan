@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import PaymentProviderButtons from '../../components/payment/PaymentProviderButtons';
 import { reservationDepositFcfa } from '../../constants/payments';
 import { checkoutReservation, quotePromotion } from '../../services/checkoutApi';
-import { apiErrorMessage } from '../../services/api';
+import { api, apiErrorMessage } from '../../services/api';
 import { subtotalLines, useCartStore } from '../../stores/cartStore';
 import { cartLinesToSummary } from '../../utils/cartSummary';
 import { formatPrice } from '../../utils/formatPrice';
@@ -69,6 +69,29 @@ const PaiementReservationPage = () => {
       });
       setServerRef(res.reference);
       setServerDeposit(res.depositFcfa);
+
+      // Redirection automatique vers le paiement de l'acompte GeniusPay
+      try {
+        const successUrl = `${window.location.origin}/paiement/retour?status=success&ref=${encodeURIComponent(res.reference)}&flow=reservation`;
+        const errorUrl = `${window.location.origin}/paiement/retour?status=error&ref=${encodeURIComponent(res.reference)}&flow=reservation`;
+        const { data } = await api.post<{ checkoutUrl: string }>('/payments/geniuspay/checkout', {
+          reference: res.reference,
+          flow: 'reservation',
+          amountFcfa: res.depositFcfa,
+          customer: {
+            name: clientName.trim(),
+            phone: clientPhone.trim(),
+          },
+          successUrl,
+          errorUrl,
+        });
+        if (data?.checkoutUrl) {
+          window.location.href = data.checkoutUrl;
+          return;
+        }
+      } catch {
+        // En cas d'erreur de redirection directe, l'écran de paiement de secours reste affiché
+      }
     } catch (e) {
       setCheckoutErr(apiErrorMessage(e, 'Impossible de créer la réservation. Vérifie que l’API est démarrée.'));
     } finally {
@@ -195,7 +218,7 @@ const PaiementReservationPage = () => {
             disabled={busy}
             className="w-full rounded-lg bg-reserve-purple py-3 text-sm font-bold text-white hover:brightness-110 disabled:opacity-50"
           >
-            {busy ? 'Enregistrement…' : 'Enregistrer la réservation et continuer'}
+            {busy ? 'Redirection vers GeniusPay…' : 'Verser l’acompte et réserver (Wave / Orange Money)'}
           </button>
         </form>
       ) : (
